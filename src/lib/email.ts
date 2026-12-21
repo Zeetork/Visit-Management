@@ -272,13 +272,14 @@ export async function sendTravelSubmittedEmail(data: TravelEmailData) {
       recipients.push(...(await getApproverFallbackEmails(data.employeeEmail)));
     }
 
+    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "");
     const subject = `[Travel Approval Request] ${data.employeeName} - ${data.customerName} (${data.fromDate})`;
     const html = `
       <div style="font-family: Arial, sans-serif; color: #1e293b;">
         <h2 style="color: #F05023;">New Travel Request Submitted for Approval</h2>
         <p><strong>${data.employeeName}</strong> has submitted a travel request for your review and approval.</p>
-        <a href="http://localhost:3000/travel-approval"><button>Approve</button></a>
-        <a href="http://localhost:3000/travel-approval"><button>Reject</button></a>
+        <a href="${appUrl}/travel-approval"><button>Approve</button></a>
+        <a href="${appUrl}/travel-approval"><button>Reject</button></a>
         ${formatTravelDetailsHtml(data)}
       </div>
     `;
