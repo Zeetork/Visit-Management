@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
   Users,
@@ -9,104 +9,271 @@ import {
   MapPin,
   FileSpreadsheet,
   Mail,
-  History,
-  Settings,
   User,
-  ShieldAlert,
+  ShieldCheck,
+  ChevronRight,
+  LogOut,
+  Package,
+  GitBranch,
+  Plane,
+  Activity,
 } from "lucide-react";
+import { API_BASE } from "@/lib/api";
+
+interface SidebarUser {
+  userId?: string;
+  name?: string;
+  email?: string;
+  role?: string;
+  roleId?: string;
+  permissions?: string[];
+}
 
 interface SidebarProps {
-  role: "ADMIN" | "EMPLOYEE";
+  role?: string;
+  user?: SidebarUser | null;
   isOpen?: boolean;
   onClose?: () => void;
 }
 
-export function Sidebar({ role, isOpen, onClose }: SidebarProps) {
+interface NavItem {
+  name: string;
+  href: string;
+  icon: any;
+  visible: boolean;
+}
+
+interface NavSection {
+  title: string;
+  items: NavItem[];
+}
+
+export function Sidebar({ role, user, isOpen, onClose }: SidebarProps) {
   const pathname = usePathname();
+  const router = useRouter();
 
-  const adminLinks = [
-    { name: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
-    { name: "Employees", href: "/admin/employees", icon: Users },
-    { name: "Customers", href: "/admin/customers", icon: Briefcase },
-    { name: "Visits", href: "/admin/visits", icon: MapPin },
-    { name: "Reports & Export", href: "/admin/reports", icon: FileSpreadsheet },
-    { name: "Email Templates", href: "/admin/email-templates", icon: Mail },
+  const userRole = (user?.role || role || "").toUpperCase();
+  const permissions = user?.permissions || [];
+
+  const hasPerm = (perm: string): boolean => {
+    if (userRole === "ADMIN" || permissions.includes("*")) {
+      return true;
+    }
+    return permissions.includes(perm);
+  };
+
+  const sections: NavSection[] = [
+    {
+      title: "GENERAL",
+      items: [
+        {
+          name: "Dashboard",
+          href: "/dashboard",
+          icon: LayoutDashboard,
+          visible: true,
+        },
+        {
+          name: "Reports & Search",
+          href: "/reports",
+          icon: FileSpreadsheet,
+          visible: hasPerm("reports.view") || hasPerm("reports.export"),
+        },
+        {
+          name: "Travel Approval",
+          href: "/travel-approval",
+          icon: Plane,
+          visible: hasPerm("travel.view") || hasPerm("travel.create") || hasPerm("travel.approve"),
+        },
+      ],
+    },
+    {
+      title: "OPERATIONS",
+      items: [
+        {
+          name: "Visits",
+          href: "/visits",
+          icon: MapPin,
+          visible: hasPerm("visits.view") || hasPerm("visits.view_all"),
+        },
+        {
+          name: "Customers",
+          href: "/customers",
+          icon: Briefcase,
+          visible: hasPerm("customers.view") || hasPerm("customers.view_all"),
+        },
+        {
+          name: "Sample Products",
+          href: "/sample-products",
+          icon: Package,
+          visible: true,
+        },
+      ],
+    },
+    {
+      title: "ADMINISTRATION",
+      items: [
+        {
+          name: "Users Directory",
+          href: "/users",
+          icon: Users,
+          visible: hasPerm("users.manage"),
+        },
+        {
+          name: "Roles & Permissions",
+          href: "/roles",
+          icon: ShieldCheck,
+          visible: hasPerm("roles.manage"),
+        },
+        {
+          name: "Email Templates",
+          href: "/email-templates",
+          icon: Mail,
+          visible: hasPerm("email_templates.manage"),
+        },
+        {
+          name: "Activity Logs",
+          href: "/activity",
+          icon: Activity,
+          visible: hasPerm("activity.view"),
+        },
+      ],
+    },
+    {
+      title: "SETTINGS",
+      items: [
+        {
+          name: "Profile & Security",
+          href: "/profile",
+          icon: User,
+          visible: true,
+        },
+      ],
+    },
   ];
 
-  const employeeLinks = [
-    { name: "Dashboard", href: "/employee/dashboard", icon: LayoutDashboard },
-    { name: "My Customers", href: "/employee/customers", icon: Briefcase },
-    { name: "My Visits", href: "/employee/visits", icon: MapPin },
-    { name: "Reports & Export", href: "/employee/reports", icon: FileSpreadsheet },
-    { name: "Profile & Security", href: "/employee/profile", icon: User },
-  ];
+  const handleLogout = async () => {
+    try {
+      await fetch(`${API_BASE}/api/auth/logout`, { method: "POST" });
+    } catch {
+      // ignore
+    }
+    router.push("/login");
+    router.refresh();
+  };
 
-  const links = role === "ADMIN" ? adminLinks : employeeLinks;
+  const userInitial = user?.name ? user.name.charAt(0).toUpperCase() : "U";
 
   return (
     <>
-      {/* Mobile Overlay */}
+      {/* Mobile Backdrop Overlay */}
       {isOpen && (
         <div
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] lg:hidden"
+          className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-[100] lg:hidden"
           onClick={onClose}
         />
       )}
+
+      {/* Sidebar Container: fixed full-height on laptop/desktop, slide-over drawer on mobile */}
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-[101] flex flex-col w-[280px] sm:w-64 border-r border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl min-h-screen lg:min-h-[calc(100vh-4rem)] p-4 pt-[max(1rem,env(safe-area-inset-top))] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] lg:translate-x-0 ${
-          isOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full"
+        className={`fixed top-0 inset-y-0 left-0 flex flex-col w-[270px] sm:w-[260px] lg:w-[260px] h-screen border-r border-slate-200/80 bg-white p-4 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] lg:translate-x-0 ${
+          isOpen ? "translate-x-0 shadow-2xl z-[101]" : "-translate-x-full z-30"
         }`}
       >
-        {/* Brand Badge Header */}
-      <div className="flex items-center space-x-3 px-3 py-3 mb-6 bg-gradient-to-r from-blue-600/10 to-indigo-600/10 dark:from-blue-900/30 dark:to-indigo-900/30 rounded-2xl border border-blue-200/50 dark:border-blue-800/50">
-        <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-extrabold shadow-lg shadow-blue-500/20 text-lg">
-          SV
-        </div>
-        <div>
-          <h1 className="font-extrabold text-sm text-slate-900 dark:text-white leading-none">
-            Sales Visit Pro
-          </h1>
-          <span className="text-[10px] font-semibold tracking-wide uppercase text-blue-600 dark:text-blue-400 mt-1 inline-block">
-            {role === "ADMIN" ? "Admin Console" : "Sales Portal"}
+        {/* Brand Logo Header */}
+        <div className="px-3 pt-2 pb-5 border-b border-slate-100 mb-4 shrink-0">
+          <div className="flex items-center gap-2">
+            <span className="text-2xl font-black tracking-wider text-[#F05023]">
+              Sales Visit
+            </span>
+          </div>
+          <span className="text-[10px] text-slate-400 font-medium tracking-tight block mt-0.5">
+            Valve Automation & Field Intelligence
           </span>
         </div>
-      </div>
 
-      {/* Navigation Group */}
-      <div className="flex-1 space-y-1">
-        <div className="px-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
-          Navigation
+        {/* Categorized Navigation Group (scrollable) */}
+        <div className="flex-1 space-y-5 overflow-y-auto pr-1">
+          {sections.map((section) => {
+            const visibleItems = section.items.filter((item) => item.visible);
+            if (visibleItems.length === 0) return null;
+
+            return (
+              <div key={section.title} className="space-y-1">
+                <div className="px-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+                  {section.title}
+                </div>
+                {visibleItems.map((link) => {
+                  const Icon = link.icon;
+                  const isActive =
+                    pathname === link.href || pathname.startsWith(link.href + "/");
+
+                  return (
+                    <Link
+                      key={link.href}
+                      href={link.href}
+                      onClick={() => onClose?.()}
+                      className={`group flex items-center justify-between px-3 py-2 min-h-[40px] rounded-xl text-xs font-semibold transition-all duration-150 ${
+                        isActive
+                          ? "bg-[#FFF5EE] text-[#F05023] font-bold"
+                          : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                      }`}
+                    >
+                      <div className="flex items-center space-x-2.5">
+                        <Icon
+                          className={`w-4 h-4 transition-colors ${
+                            isActive
+                              ? "text-[#F05023]"
+                              : "text-slate-400 group-hover:text-slate-600"
+                          }`}
+                        />
+                        <span>{link.name}</span>
+                      </div>
+                      {isActive && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#F05023] shrink-0" />
+                      )}
+                    </Link>
+                  );
+                })}
+              </div>
+            );
+          })}
         </div>
-        {links.map((link) => {
-          const Icon = link.icon;
-          const isActive = pathname === link.href || pathname.startsWith(link.href + "/");
 
-          return (
-            <Link
-              key={link.href}
-              href={link.href}
-              onClick={() => onClose?.()}
-              className={`flex items-center space-x-3 px-3.5 min-h-[44px] rounded-xl text-sm sm:text-xs font-semibold transition-all duration-200 ${
-                isActive
-                  ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25 scale-[1.02]"
-                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white"
-              }`}
-            >
-              <Icon className={`w-4 h-4 ${isActive ? "text-white" : "text-slate-400"}`} />
-              <span>{link.name}</span>
-            </Link>
-          );
-        })}
-      </div>
+        {/* Bottom User Info & Sign Out Bar (Matching Images 1 & 2) */}
+        <div className="pt-3 mt-auto border-t border-slate-100 shrink-0 space-y-1">
+          {/* User identity preview */}
+          <div className="px-3 py-1.5 flex items-center justify-between">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900 truncate">
+                {user?.name || "User"}
+              </div>
+              <div className="text-[10px] text-slate-400 capitalize truncate">
+                {user?.role?.toLowerCase() || "Employee"}
+              </div>
+            </div>
+            <span
+              className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
+              title="Active Account"
+            />
+          </div>
 
-      {/* Footer System Info */}
-      {/* <div className="mt-auto pt-4 border-t border-slate-200 dark:border-slate-800">
-        <div className="px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 flex items-center space-x-2 text-[11px] text-slate-500">
-          <ShieldAlert className="w-4 h-4 text-emerald-500" />
-          <span className="font-medium">System Online • v1.0.0</span>
+          {/* Sign Out Button matching the bottom-left pill in reference images */}
+          <button
+            onClick={handleLogout}
+            className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer group"
+          >
+            <div className="flex items-center space-x-2.5">
+              <div className="w-7 h-7 rounded-full bg-slate-900 text-white flex items-center justify-center text-xs font-black shadow-2xs group-hover:bg-rose-600 transition-colors">
+                {userInitial}
+              </div>
+              <span className="font-semibold text-slate-800 group-hover:text-rose-600 transition-colors">
+                Sign Out
+              </span>
+            </div>
+            <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:translate-x-0.5 group-hover:text-rose-600 transition-transform" />
+          </button>
         </div>
-      </div> */}
-    </aside>
+      </aside>
     </>
   );
 }

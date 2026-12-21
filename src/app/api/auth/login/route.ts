@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
 
     const user = await prisma.user.findUnique({
       where: { email: email.toLowerCase() },
-      include: { employee: true },
+      include: { employee: true, roleRef: true },
     });
 
     if (!user) {
@@ -39,11 +39,21 @@ export async function POST(req: NextRequest) {
       return errorResponse("Invalid email or password", 401);
     }
 
+    const roleName = user.roleRef?.name || user.role;
+    const permissions =
+      user.roleRef?.permissions && user.roleRef.permissions.length > 0
+        ? user.roleRef.permissions
+        : user.role === "ADMIN"
+        ? ["*"]
+        : [];
+
     const token = await signToken({
       userId: user.id,
       email: user.email,
       name: user.name,
-      role: user.role as "ADMIN" | "EMPLOYEE",
+      role: roleName,
+      roleId: user.roleId || undefined,
+      permissions,
       employeeId: user.employee?.id,
     });
 
@@ -52,7 +62,7 @@ export async function POST(req: NextRequest) {
     await logActivity({
       userId: user.id,
       action: "USER_LOGIN",
-      description: `User ${user.email} (${user.role}) logged in successfully.`,
+      description: `User ${user.email} (${roleName}) logged in successfully.`,
       ip: req.headers.get("x-forwarded-for") || "127.0.0.1",
     });
 
@@ -61,7 +71,9 @@ export async function POST(req: NextRequest) {
         id: user.id,
         name: user.name,
         email: user.email,
-        role: user.role,
+        role: roleName,
+        roleId: user.roleId,
+        permissions,
         employeeId: user.employee?.id,
       },
     }, "Login successful");

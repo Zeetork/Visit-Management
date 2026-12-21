@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, hasPermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { successResponse, errorResponse } from "@/lib/api";
 import { logActivity } from "@/lib/logger";
@@ -7,8 +7,8 @@ import { logActivity } from "@/lib/logger";
 export async function GET() {
   try {
     const session = await getSessionUser();
-    if (!session || session.role !== "ADMIN") {
-      return errorResponse("Forbidden", 403);
+    if (!session || !hasPermission(session, "email_templates.manage")) {
+      return errorResponse("Forbidden: Email template permission required", 403);
     }
 
     const templates = await prisma.emailTemplate.findMany({
@@ -25,8 +25,8 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const session = await getSessionUser();
-    if (!session || session.role !== "ADMIN") {
-      return errorResponse("Forbidden", 403);
+    if (!session || !hasPermission(session, "email_templates.manage")) {
+      return errorResponse("Forbidden: Email template permission required", 403);
     }
 
     const body = await req.json();

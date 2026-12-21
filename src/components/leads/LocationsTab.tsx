@@ -7,8 +7,9 @@ import { MapPin, Phone, Mail, Edit, Trash2, Building, AlertCircle } from "lucide
 import { API_BASE } from "@/lib/api";
 import Link from "next/link";
 import { Dialog } from "@/components/ui/dialog";
+import { LOCATION_TYPES } from "@/lib/dropdownOptions";
 
-export function LocationsTab({ customerId, role }: { customerId: string, role: string }) {
+export function LocationsTab({ customerId, role }: { customerId: string, role?: string }) {
   const [locations, setLocations] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -125,7 +126,7 @@ export function LocationsTab({ customerId, role }: { customerId: string, role: s
         </h2>
         <button
           onClick={handleOpenCreate}
-          className="px-4 py-2 bg-blue-600 text-white rounded-xl text-sm font-bold hover:bg-blue-500 transition-colors"
+          className="px-4 py-2 bg-[#F05023] hover:bg-[#d9441b] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs"
         >
           + Add Location
         </button>
@@ -141,7 +142,7 @@ export function LocationsTab({ customerId, role }: { customerId: string, role: s
                     <Building className="w-5 h-5" />
                   </div>
                   <div>
-                <Link href={(role === "ADMIN" ? "/admin/locations/" : "/employee/locations/") + loc.id}>
+                <Link href={`/locations/${loc.id}`}>
                   <h3 className="font-bold text-slate-900 dark:text-white text-base leading-tight hover:text-blue-600 transition-colors">
                     {loc.name}
                   </h3>
@@ -171,7 +172,7 @@ export function LocationsTab({ customerId, role }: { customerId: string, role: s
 
             <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
               <Link
-                href={(role === "ADMIN" ? "/admin/visits?customerId=" : "/employee/visits?customerId=") + customerId + "&locationId=" + loc.id}
+                href={`/visits?customerId=${customerId}&locationId=${loc.id}`}
                 className="flex-1 py-2 text-center rounded-lg bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300 text-xs font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors"
               >
                 Create Visit
@@ -201,7 +202,7 @@ export function LocationsTab({ customerId, role }: { customerId: string, role: s
             <p className="text-slate-500 text-sm mb-4">Add the first location/branch for this customer.</p>
             <button
               onClick={handleOpenCreate}
-              className="px-4 py-2 bg-blue-600 text-white rounded-xl text-sm font-bold hover:bg-blue-500 transition-colors"
+              className="px-4 py-2 bg-[#F05023] hover:bg-[#d9441b] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs"
             >
               + Add Location
             </button>
@@ -254,14 +255,9 @@ export function LocationsTab({ customerId, role }: { customerId: string, role: s
                   className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
                 >
                   <option value="">Select Type...</option>
-                  <option value="Plant">Plant</option>
-                  <option value="Factory">Factory</option>
-                  <option value="Branch">Branch</option>
-                  <option value="Office">Office</option>
-                  <option value="Warehouse">Warehouse</option>
-                  <option value="Site">Site</option>
-                  <option value="Head Office">Head Office</option>
-                  <option value="Other">Other</option>
+                  {LOCATION_TYPES.map((lt) => (
+                    <option key={lt} value={lt}>{lt}</option>
+                  ))}
                 </select>
               </div>
 
@@ -355,7 +351,7 @@ export function LocationsTab({ customerId, role }: { customerId: string, role: s
             </button>
             <button
               type="submit"
-              className="px-6 py-2.5 rounded-xl bg-blue-600 text-white font-bold text-xs hover:bg-blue-500 shadow-md shadow-blue-500/20 active:scale-[0.98] transition-all"
+              className="px-6 py-2.5 rounded-xl bg-[#F05023] hover:bg-[#d9441b] text-white font-bold text-xs shadow-xs active:scale-[0.98] transition-all cursor-pointer"
             >
               {isEditing ? "Save Changes" : "Save Location"}
             </button>

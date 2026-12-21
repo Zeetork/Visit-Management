@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, hasPermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { successResponse, errorResponse } from "@/lib/api";
 import { logActivity } from "@/lib/logger";
@@ -10,8 +10,8 @@ export async function PUT(
 ) {
   try {
     const session = await getSessionUser();
-    if (!session || session.role !== "ADMIN") {
-      return errorResponse("Forbidden", 403);
+    if (!session || !hasPermission(session, "email_templates.manage")) {
+      return errorResponse("Forbidden: Email template permission required", 403);
     }
 
     const { id } = await params;

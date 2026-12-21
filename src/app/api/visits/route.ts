@@ -1,10 +1,13 @@
 import { NextRequest } from "next/server";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, hasPermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { successResponse, errorResponse } from "@/lib/api";
 import { logActivity } from "@/lib/logger";
 import { sendVisitThankYouEmail } from "@/lib/email";
+import { VISIT_TYPES } from "@/lib/dropdownOptions";
 import { z } from "zod";
+
+const visitTypeValues = VISIT_TYPES.map((t) => t.value) as [string, ...string[]];
 
 const createVisitSchema = z.object({
   customerId: z.string().min(1, "Customer is required"),
@@ -13,7 +16,7 @@ const createVisitSchema = z.object({
   companyId: z.string().min(1, "Company is required"),
   visitDate: z.string().min(1, "Visit date is required"),
   visitTime: z.string().optional().nullable(),
-  visitType: z.enum(["COLD_VISIT", "FOLLOW_UP", "DEMO", "PRESENTATION", "INSTALLATION", "SUPPORT", "COLLECTION", "OTHER"]).default("COLD_VISIT"),
+  visitType: z.enum(visitTypeValues).default("COLD_VISIT"),
   location: z.string().min(1, "Location is required"),
   latitude: z.number().optional().nullable(),
   longitude: z.number().optional().nullable(),
@@ -22,12 +25,18 @@ const createVisitSchema = z.object({
   nextFollowupDate: z.string().optional().nullable(),
   attachment: z.string().optional().nullable(),
   employeeId: z.string().optional().nullable(),
+  isJointVisit: z.boolean().optional().default(false),
+  jointEmployeeId: z.string().optional().nullable(),
 });
 
 export async function GET(req: NextRequest) {
   try {
     const session = await getSessionUser();
     if (!session) return errorResponse("Unauthorized", 401);
+
+    if (!hasPermission(session, "visits.view") && !hasPermission(session, "visits.view_all")) {
+      return errorResponse("Forbidden: You do not have permission to view visits", 403);
+    }
 
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search") || "";
@@ -42,22 +51,45 @@ export async function GET(req: NextRequest) {
 
     const whereClause: Record<string, unknown> = {};
 
-    // Role scope
-    if (session.role === "EMPLOYEE") {
+    const canViewAllVisits = hasPermission(session, "visits.view_all");
+    if (!canViewAllVisits) {
       let empId = session.employeeId;
       if (!empId) {
         const emp = await prisma.employee.findUnique({ where: { userId: session.userId } });
         if (emp) empId = emp.id;
       }
       if (!empId) return errorResponse("Employee profile missing", 403);
-      whereClause.employeeId = empId;
-    } else if (employeeIdParam) {
-      whereClause.employeeId = employeeIdParam;
+      whereClause.OR = [{ employeeId: empId }, { jointEmployeeId: empId }];
+
+      // Also restrict visits to the employee's assigned companies
+      const assignedCompanies = await prisma.employeeCompany.findMany({
+        where: { employeeId: empId, status: "ACTIVE" },
+        select: { companyId: true },
+      });
+      const assignedCompanyIds = assignedCompanies.map((c) => c.companyId);
+      if (assignedCompanyIds.length > 0) {
+        if (companyId) {
+          if (!assignedCompanyIds.includes(companyId)) {
+            return successResponse([], "Visits retrieved successfully");
+          }
+          whereClause.companyId = companyId;
+        } else {
+          whereClause.companyId = { in: assignedCompanyIds };
+        }
+      } else if (companyId) {
+        whereClause.companyId = companyId;
+      }
+    } else {
+      if (employeeIdParam) {
+        whereClause.employeeId = employeeIdParam;
+      }
+      if (companyId) {
+        whereClause.companyId = companyId;
+      }
     }
 
     if (customerId) whereClause.customerId = customerId;
     if (locationId) whereClause.locationId = locationId;
-    if (companyId) whereClause.companyId = companyId;
     if (status) whereClause.status = status;
     if (visitType) whereClause.visitType = visitType;
 
@@ -80,13 +112,23 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    if (search) {
-      whereClause.OR = [
-        { location: { contains: search } },
-        { visitReport: { contains: search } },
-        { customer: { name: { contains: search } } },
-        { customer: { companyName: { contains: search } } },
+    const trimmedSearch = search.trim();
+    if (trimmedSearch) {
+      const searchOr = [
+        { location: { contains: trimmedSearch, mode: "insensitive" as const } },
+        { visitReport: { contains: trimmedSearch, mode: "insensitive" as const } },
+        { customer: { name: { contains: trimmedSearch, mode: "insensitive" as const } } },
+        { customer: { companyName: { contains: trimmedSearch, mode: "insensitive" as const } } },
+        { employee: { user: { name: { contains: trimmedSearch, mode: "insensitive" as const } } } },
+        { jointEmployee: { user: { name: { contains: trimmedSearch, mode: "insensitive" as const } } } },
       ];
+
+      if (whereClause.OR) {
+        whereClause.AND = [{ OR: whereClause.OR }, { OR: searchOr }];
+        delete whereClause.OR;
+      } else {
+        whereClause.OR = searchOr;
+      }
     }
 
     const visits = await prisma.visit.findMany({
@@ -109,6 +151,11 @@ export async function GET(req: NextRequest) {
             user: { select: { name: true, email: true } },
           },
         },
+        jointEmployee: {
+          include: {
+            user: { select: { name: true, email: true } },
+          },
+        },
       },
       orderBy: { visitDate: "desc" },
     });
@@ -124,6 +171,10 @@ export async function POST(req: NextRequest) {
   try {
     const session = await getSessionUser();
     if (!session) return errorResponse("Unauthorized", 401);
+
+    if (!hasPermission(session, "visits.create")) {
+      return errorResponse("Forbidden: Permission to create visits required", 403);
+    }
 
     const body = await req.json();
     const parsed = createVisitSchema.safeParse(body);
@@ -161,17 +212,18 @@ export async function POST(req: NextRequest) {
 
     let targetEmployeeId = data.employeeId;
 
-    if (session.role === "EMPLOYEE") {
+    // Default to the logged-in user creating the visit
+    if (!targetEmployeeId || !hasPermission(session, "visits.view_all")) {
       let empId = session.employeeId;
       if (!empId) {
         const emp = await prisma.employee.findUnique({ where: { userId: session.userId } });
         if (emp) empId = emp.id;
       }
-      
-      targetEmployeeId = empId;
+      if (empId) {
+        targetEmployeeId = empId;
+      }
     }
 
-    // If still no targetEmployeeId (e.g. Admin is creating it), derive from the assignment
     if (!targetEmployeeId) {
       const assignment = customer.assignments.find(a => a.companyId === data.companyId);
       if (assignment) {
@@ -180,12 +232,24 @@ export async function POST(req: NextRequest) {
     }
 
     if (!targetEmployeeId) {
-      return errorResponse("Could not determine which employee this visit belongs to. Ensure the customer is assigned to this company.", 400);
+      return errorResponse("Could not determine which employee this visit belongs to. Your employee profile may be missing.", 400);
     }
 
     const empExists = await prisma.employee.findUnique({ where: { id: targetEmployeeId } });
     if (!empExists) {
       return errorResponse("Assigned employee profile does not exist.", 400);
+    }
+
+    let resolvedJointEmployeeId: string | null = null;
+    if (data.isJointVisit && data.jointEmployeeId) {
+      if (data.jointEmployeeId === targetEmployeeId) {
+        return errorResponse("Second sales person cannot be the same as the primary representative.", 400);
+      }
+      const jointEmp = await prisma.employee.findUnique({ where: { id: data.jointEmployeeId } });
+      if (!jointEmp) {
+        return errorResponse("Selected joint sales person does not exist.", 400);
+      }
+      resolvedJointEmployeeId = jointEmp.id;
     }
 
     const newVisit = await prisma.visit.create({
@@ -195,6 +259,8 @@ export async function POST(req: NextRequest) {
         contactId: data.contactId,
         companyId: data.companyId,
         employeeId: targetEmployeeId,
+        isJointVisit: Boolean(data.isJointVisit && resolvedJointEmployeeId),
+        jointEmployeeId: resolvedJointEmployeeId,
         visitDate: new Date(data.visitDate),
         visitTime: data.visitTime || null,
         visitType: data.visitType,

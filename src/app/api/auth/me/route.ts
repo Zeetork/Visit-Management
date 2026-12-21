@@ -17,6 +17,16 @@ export async function GET() {
         email: true,
         phone: true,
         role: true,
+        roleId: true,
+        roleRef: {
+          select: {
+            id: true,
+            name: true,
+            description: true,
+            permissions: true,
+            isSystem: true,
+          },
+        },
         status: true,
         createdAt: true,
         employee: {
@@ -31,10 +41,25 @@ export async function GET() {
     });
 
     if (!user) {
-      return errorResponse("User not found", 444);
+      return errorResponse("User not found", 404);
     }
 
-    return successResponse(user, "Current user session");
+    const roleName = user.roleRef?.name || user.role;
+    const permissions =
+      user.roleRef?.permissions && user.roleRef.permissions.length > 0
+        ? user.roleRef.permissions
+        : user.role === "ADMIN"
+        ? ["*"]
+        : [];
+
+    return successResponse(
+      {
+        ...user,
+        role: roleName,
+        permissions,
+      },
+      "Current user session"
+    );
   } catch (error) {
     console.error("GET /api/auth/me Error:", error);
     return errorResponse("Internal server error", 500);

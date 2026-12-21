@@ -32,6 +32,7 @@ interface CustomerSearchSelectProps {
   allowAll?: boolean;
   allLabel?: string;
   error?: boolean;
+  instanceId?: string;
 }
 
 export function CustomerSearchSelect({
@@ -45,6 +46,7 @@ export function CustomerSearchSelect({
   allowAll = false,
   allLabel = "All Customers",
   error = false,
+  instanceId = "customer-search-select",
 }: CustomerSearchSelectProps) {
   const [isMounted, setIsMounted] = useState(false);
 
@@ -129,7 +131,7 @@ export function CustomerSearchSelect({
       />
 
       <Select<CustomerSelectOption>
-        instanceId="customer-search-select"
+        instanceId={instanceId}
         isDisabled={disabled}
         isClearable={!required || allowAll}
         isSearchable

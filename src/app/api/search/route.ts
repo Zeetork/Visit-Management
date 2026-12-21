@@ -17,14 +17,14 @@ export async function GET(req: NextRequest) {
 
     const customerWhere: Record<string, unknown> = {
       OR: [
-        { name: { contains: query } },
-        { companyName: { contains: query } },
-        { phone: { contains: query } },
-        { email: { contains: query } },
+        { name: { contains: query, mode: "insensitive" } },
+        { companyName: { contains: query, mode: "insensitive" } },
+        { phone: { contains: query, mode: "insensitive" } },
+        { email: { contains: query, mode: "insensitive" } },
       ],
     };
 
-    if (session.role === "EMPLOYEE") {
+    if (session.role?.toUpperCase() === "EMPLOYEE") {
       let empId = session.employeeId;
       if (!empId) {
         const emp = await prisma.employee.findUnique({ where: { userId: session.userId } });
@@ -47,14 +47,14 @@ export async function GET(req: NextRequest) {
     });
 
     let employees: Array<unknown> = [];
-    if (session.role === "ADMIN") {
+    if (session.role?.toUpperCase() === "ADMIN") {
       employees = await prisma.employee.findMany({
         where: {
           user: {
             OR: [
-              { name: { contains: query } },
-              { email: { contains: query } },
-              { phone: { contains: query } },
+              { name: { contains: query, mode: "insensitive" } },
+              { email: { contains: query, mode: "insensitive" } },
+              { phone: { contains: query, mode: "insensitive" } },
             ],
           },
         },
@@ -67,14 +67,14 @@ export async function GET(req: NextRequest) {
 
     const visitWhere: Record<string, unknown> = {
       OR: [
-        { location: { contains: query } },
-        { visitReport: { contains: query } },
-        { customer: { name: { contains: query } } },
-        { customer: { companyName: { contains: query } } },
+        { location: { contains: query, mode: "insensitive" } },
+        { visitReport: { contains: query, mode: "insensitive" } },
+        { customer: { name: { contains: query, mode: "insensitive" } } },
+        { customer: { companyName: { contains: query, mode: "insensitive" } } },
       ],
     };
 
-    if (session.role === "EMPLOYEE") {
+    if (session.role?.toUpperCase() === "EMPLOYEE") {
       let empId = session.employeeId;
       if (!empId) {
         const emp = await prisma.employee.findUnique({ where: { userId: session.userId } });

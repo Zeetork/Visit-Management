@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, hasPermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { successResponse, errorResponse } from "@/lib/api";
 import { logActivity } from "@/lib/logger";
@@ -55,19 +55,59 @@ export async function GET(req: NextRequest) {
     const typeParam = searchParams.get("type") || "";
 
     const whereClause: any = {};
-    
-    // Removed forced employee filtering to allow all salespersons to see all customers
+
+    const canViewAllCustomers =
+      session.role?.toUpperCase() === "ADMIN" ||
+      session.permissions?.includes("*") ||
+      hasPermission(session, "customers.view_all");
+
     let targetEmployeeId = employeeIdParam;
 
-    if (targetEmployeeId) {
-      whereClause.assignments = {
-        some: { employeeId: targetEmployeeId }
-      };
-    }
+    if (!canViewAllCustomers) {
+      let empId = session.employeeId;
+      if (!empId) {
+        const emp = await prisma.employee.findUnique({ where: { userId: session.userId } });
+        if (emp) empId = emp.id;
+      }
 
-    if (companyIdParam) {
-      if (!whereClause.assignments) whereClause.assignments = { some: {} };
-      whereClause.assignments.some.companyId = companyIdParam;
+      if (empId) {
+        const assignedCompanies = await prisma.employeeCompany.findMany({
+          where: { employeeId: empId, status: "ACTIVE" },
+          select: { companyId: true },
+        });
+        const assignedCompanyIds = assignedCompanies.map((c) => c.companyId);
+
+        if (assignedCompanyIds.length > 0) {
+          if (companyIdParam) {
+            if (!assignedCompanyIds.includes(companyIdParam)) {
+              return successResponse([], "Customers retrieved successfully");
+            }
+            whereClause.assignments = {
+              some: { status: "ACTIVE", companyId: companyIdParam },
+            };
+          } else {
+            whereClause.assignments = {
+              some: { status: "ACTIVE", companyId: { in: assignedCompanyIds } },
+            };
+          }
+        } else {
+          // Fallback if no company assignment configured yet: show own assigned customers
+          whereClause.assignments = {
+            some: { status: "ACTIVE", employeeId: empId },
+          };
+        }
+      }
+    } else {
+      if (targetEmployeeId) {
+        whereClause.assignments = {
+          some: { employeeId: targetEmployeeId },
+        };
+      }
+
+      if (companyIdParam) {
+        if (!whereClause.assignments) whereClause.assignments = { some: {} };
+        whereClause.assignments.some.companyId = companyIdParam;
+      }
     }
 
     if (segmentParam) {
@@ -78,13 +118,36 @@ export async function GET(req: NextRequest) {
       whereClause.industry = typeParam;
     }
 
-    if (search) {
-      whereClause.OR = [
-        { name: { contains: search } },
-        { companyName: { contains: search } },
-        { phone: { contains: search } },
-        { email: { contains: search } },
-      ];
+    const trimmedSearch = search.trim();
+    if (trimmedSearch) {
+      const words = trimmedSearch.split(/\s+/).filter(Boolean);
+      const buildWordFilter = (word: string) => ({
+        OR: [
+          { name: { contains: word, mode: "insensitive" as const } },
+          { companyName: { contains: word, mode: "insensitive" as const } },
+          { industry: { contains: word, mode: "insensitive" as const } },
+          { phone: { contains: word, mode: "insensitive" as const } },
+          { email: { contains: word, mode: "insensitive" as const } },
+          { city: { contains: word, mode: "insensitive" as const } },
+          { contacts: { some: { name: { contains: word, mode: "insensitive" as const } } } },
+          {
+            locations: {
+              some: {
+                OR: [
+                  { name: { contains: word, mode: "insensitive" as const } },
+                  { city: { contains: word, mode: "insensitive" as const } },
+                ],
+              },
+            },
+          },
+        ],
+      });
+
+      if (words.length === 1) {
+        whereClause.OR = buildWordFilter(words[0]).OR;
+      } else {
+        whereClause.AND = words.map(buildWordFilter);
+      }
     }
 
     const customers = await prisma.customer.findMany({
@@ -123,6 +186,10 @@ export async function POST(req: NextRequest) {
     const session = await getSessionUser();
     if (!session) return errorResponse("Unauthorized", 401);
 
+    if (!hasPermission(session, "customers.create")) {
+      return errorResponse("Forbidden: Permission to create customers required", 403);
+    }
+
     const body = await req.json();
     const parsed = createCustomerSchema.safeParse(body);
     if (!parsed.success) {
@@ -131,10 +198,11 @@ export async function POST(req: NextRequest) {
 
     const data = parsed.data;
 
-    // For EMPLOYEES, ensure employeeId is set to themselves if not provided
+    const canAssignOthers = hasPermission(session, "customers.view_all") || hasPermission(session, "users.manage");
+    // For regular users without full assignment privileges, ensure employeeId is set to themselves
     const userAssignments = data.assignments.map(a => {
       let targetEmployeeId = a.employeeId;
-      if (session.role !== "ADMIN" || !targetEmployeeId) {
+      if (!canAssignOthers || !targetEmployeeId) {
         targetEmployeeId = session.employeeId; // which is set in session
       }
       return {

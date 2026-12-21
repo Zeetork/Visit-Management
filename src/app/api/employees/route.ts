@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getSessionUser, hashPassword } from "@/lib/auth";
+import { getSessionUser, hashPassword, hasPermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { successResponse, errorResponse } from "@/lib/api";
 import { logActivity } from "@/lib/logger";
@@ -11,9 +11,18 @@ const createEmployeeSchema = z.object({
   email: z.string().email(),
   password: z.string().min(6, "Password must be at least 6 characters"),
   phone: z.string().optional().nullable(),
+  roleId: z.string().optional().nullable(),
   department: z.string().optional().nullable(),
   designation: z.string().optional().nullable(),
   status: z.enum(["ACTIVE", "INACTIVE"]).default("ACTIVE"),
+  companyAssignments: z
+    .array(
+      z.object({
+        companyId: z.string().min(1),
+        target: z.union([z.number(), z.string()]).optional().nullable(),
+      })
+    )
+    .optional(),
   truflowTarget: z.union([z.number(), z.string()]).optional().nullable(),
   zeetorkTarget: z.union([z.number(), z.string()]).optional().nullable(),
   target: z.union([z.number(), z.string()]).optional().nullable(),
@@ -30,20 +39,21 @@ export async function GET(req: NextRequest) {
     const search = searchParams.get("search") || "";
     const department = searchParams.get("department") || "";
     const status = searchParams.get("status") || "";
+    const roleId = searchParams.get("roleId") || "";
 
     const whereClause: any = {
       user: {
-        role: "EMPLOYEE",
         status: status ? status : undefined,
+        roleId: roleId ? roleId : undefined,
         OR: search
           ? [
-              { name: { contains: search } },
-              { email: { contains: search } },
+              { name: { contains: search, mode: "insensitive" } },
+              { email: { contains: search, mode: "insensitive" } },
               { phone: { contains: search } },
             ]
           : undefined,
       },
-      department: department ? { contains: department } : undefined,
+      department: department ? { contains: department, mode: "insensitive" } : undefined,
     };
 
     const employees = await prisma.employee.findMany({
@@ -55,6 +65,17 @@ export async function GET(req: NextRequest) {
             name: true,
             email: true,
             phone: true,
+            role: true,
+            roleId: true,
+            roleRef: {
+              select: {
+                id: true,
+                name: true,
+                description: true,
+                permissions: true,
+                isSystem: true,
+              },
+            },
             status: true,
             createdAt: true,
             updatedAt: true,
@@ -73,9 +94,10 @@ export async function GET(req: NextRequest) {
       orderBy: { user: { createdAt: "desc" } },
     });
 
-    // Targets are only visible to ADMIN
+    const canManageUsers = hasPermission(session, "users.manage");
+    // Targets are only visible to users with users.manage permission
     const sanitizedEmployees = employees.map((emp) => {
-      if (session.role !== "ADMIN") {
+      if (!canManageUsers) {
         const { target, truflowTarget, zeetorkTarget, companies, ...rest } = emp;
         return rest;
       }
@@ -92,8 +114,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const session = await getSessionUser();
-    if (!session || session.role !== "ADMIN") {
-      return errorResponse("Forbidden: Admin access required", 403);
+    if (!session || !hasPermission(session, "users.manage")) {
+      return errorResponse("Forbidden: User management permission required", 403);
     }
 
     const body = await req.json();
@@ -108,9 +130,11 @@ export async function POST(req: NextRequest) {
       email,
       password,
       phone,
+      roleId,
       department,
       designation,
       status,
+      companyAssignments,
       truflowTarget,
       zeetorkTarget,
       target,
@@ -124,14 +148,47 @@ export async function POST(req: NextRequest) {
       return errorResponse("User with this email already exists", 400);
     }
 
+    let assignedRoleId = roleId || null;
+    let assignedRoleName = "EMPLOYEE";
+    if (assignedRoleId) {
+      const foundRole = await prisma.role.findUnique({ where: { id: assignedRoleId } });
+      if (foundRole) {
+        assignedRoleName = foundRole.name.toUpperCase();
+      }
+    } else {
+      const defaultRole = await prisma.role.findFirst({ where: { name: "Employee" } });
+      if (defaultRole) {
+        assignedRoleId = defaultRole.id;
+        assignedRoleName = defaultRole.name.toUpperCase();
+      }
+    }
+
     const hashedPassword = await hashPassword(password);
     const fullName = lastName && lastName.trim() ? `${firstName.trim()} ${lastName.trim()}` : firstName.trim();
 
-    const truflowVal = truflowTarget ? Math.max(0, Number(truflowTarget) || 0) : 0;
-    const zeetorkVal = zeetorkTarget ? Math.max(0, Number(zeetorkTarget) || 0) : 0;
-    const totalTargetVal = target !== undefined && target !== null && target !== ""
-      ? Math.max(0, Number(target) || 0)
-      : (truflowVal + zeetorkVal);
+    const allCompanies = await prisma.company.findMany();
+    const truflowComp = allCompanies.find((c) => c.name.toLowerCase().includes("truflow") || c.code === "TRU");
+    const zeetorkComp = allCompanies.find((c) => c.name.toLowerCase().includes("zeetork") || c.code === "ZTK");
+
+    let truflowVal = truflowTarget ? Math.max(0, Number(truflowTarget) || 0) : 0;
+    let zeetorkVal = zeetorkTarget ? Math.max(0, Number(zeetorkTarget) || 0) : 0;
+    let totalTargetVal = 0;
+
+    if (Array.isArray(companyAssignments) && companyAssignments.length > 0) {
+      truflowVal = 0;
+      zeetorkVal = 0;
+      for (const ca of companyAssignments) {
+        const val = Math.max(0, Number(ca.target) || 0);
+        totalTargetVal += val;
+        if (truflowComp && ca.companyId === truflowComp.id) truflowVal = val;
+        if (zeetorkComp && ca.companyId === zeetorkComp.id) zeetorkVal = val;
+      }
+    } else {
+      totalTargetVal =
+        target !== undefined && target !== null && target !== ""
+          ? Math.max(0, Number(target) || 0)
+          : truflowVal + zeetorkVal;
+    }
 
     const newEmployee = await prisma.user.create({
       data: {
@@ -139,7 +196,8 @@ export async function POST(req: NextRequest) {
         email: email.toLowerCase(),
         password: hashedPassword,
         phone: phone || null,
-        role: "EMPLOYEE",
+        role: assignedRoleName,
+        roleId: assignedRoleId,
         status,
         employee: {
           create: {
@@ -152,51 +210,79 @@ export async function POST(req: NextRequest) {
           },
         },
       },
-      include: { employee: true },
+      include: {
+        employee: true,
+        roleRef: true,
+      },
     });
 
-    // Store target data in EmployeeCompany for both companies (Truflow and Zeetork)
+    // Store assigned companies & targets in EmployeeCompany
     try {
-      const allCompanies = await prisma.company.findMany();
-      const truflowComp = allCompanies.find((c) => c.name.toLowerCase().includes("truflow") || c.code === "TRU");
-      const zeetorkComp = allCompanies.find((c) => c.name.toLowerCase().includes("zeetork") || c.code === "ZTK");
-
-      if (truflowComp && newEmployee.employee) {
-        await prisma.employeeCompany.upsert({
-          where: {
-            employeeId_companyId: {
-              employeeId: newEmployee.employee.id,
-              companyId: truflowComp.id,
-            },
-          },
-          create: {
-            employeeId: newEmployee.employee.id,
-            companyId: truflowComp.id,
-            target: truflowVal,
-          },
-          update: {
-            target: truflowVal,
-          },
-        });
-      }
-
-      if (zeetorkComp && newEmployee.employee) {
-        await prisma.employeeCompany.upsert({
-          where: {
-            employeeId_companyId: {
-              employeeId: newEmployee.employee.id,
-              companyId: zeetorkComp.id,
-            },
-          },
-          create: {
-            employeeId: newEmployee.employee.id,
-            companyId: zeetorkComp.id,
-            target: zeetorkVal,
-          },
-          update: {
-            target: zeetorkVal,
-          },
-        });
+      if (newEmployee.employee) {
+        if (Array.isArray(companyAssignments) && companyAssignments.length > 0) {
+          for (let i = 0; i < companyAssignments.length; i++) {
+            const ca = companyAssignments[i];
+            const val = Math.max(0, Number(ca.target) || 0);
+            await prisma.employeeCompany.upsert({
+              where: {
+                employeeId_companyId: {
+                  employeeId: newEmployee.employee.id,
+                  companyId: ca.companyId,
+                },
+              },
+              create: {
+                employeeId: newEmployee.employee.id,
+                companyId: ca.companyId,
+                target: val,
+                isPrimary: i === 0,
+                status: "ACTIVE",
+              },
+              update: {
+                target: val,
+                isPrimary: i === 0,
+                status: "ACTIVE",
+              },
+            });
+          }
+        } else {
+          // Legacy fallback: only assign companies that have target > 0
+          if (truflowComp && truflowVal > 0) {
+            await prisma.employeeCompany.upsert({
+              where: {
+                employeeId_companyId: {
+                  employeeId: newEmployee.employee.id,
+                  companyId: truflowComp.id,
+                },
+              },
+              create: {
+                employeeId: newEmployee.employee.id,
+                companyId: truflowComp.id,
+                target: truflowVal,
+                isPrimary: true,
+                status: "ACTIVE",
+              },
+              update: { target: truflowVal, status: "ACTIVE" },
+            });
+          }
+          if (zeetorkComp && zeetorkVal > 0) {
+            await prisma.employeeCompany.upsert({
+              where: {
+                employeeId_companyId: {
+                  employeeId: newEmployee.employee.id,
+                  companyId: zeetorkComp.id,
+                },
+              },
+              create: {
+                employeeId: newEmployee.employee.id,
+                companyId: zeetorkComp.id,
+                target: zeetorkVal,
+                isPrimary: truflowVal === 0,
+                status: "ACTIVE",
+              },
+              update: { target: zeetorkVal, status: "ACTIVE" },
+            });
+          }
+        }
       }
     } catch (compErr) {
       console.error("Error creating EmployeeCompany target records:", compErr);
@@ -205,7 +291,7 @@ export async function POST(req: NextRequest) {
     await logActivity({
       userId: session.userId,
       action: "EMPLOYEE_CREATED",
-      description: `Created new employee ${fullName} (${email}).`,
+      description: `Created new user/employee ${fullName} (${email}) with role ${assignedRoleName}.`,
       ip: req.headers.get("x-forwarded-for") || "127.0.0.1",
     });
 

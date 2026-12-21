@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, hasPermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { logActivity } from "@/lib/logger";
 import * as XLSX from "xlsx";
 
 export async function GET(req: NextRequest) {
@@ -8,6 +9,10 @@ export async function GET(req: NextRequest) {
     const session = await getSessionUser();
     if (!session) {
       return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 });
+    }
+
+    if (!hasPermission(session, "reports.export") && !hasPermission(session, "reports.view")) {
+      return NextResponse.json({ success: false, message: "Forbidden: Permission to export reports required" }, { status: 403 });
     }
 
     const { searchParams } = new URL(req.url);
@@ -24,7 +29,28 @@ export async function GET(req: NextRequest) {
 
     const whereClause: Record<string, unknown> = {};
 
-    if (employeeId) whereClause.employeeId = employeeId;
+    const canViewAll =
+      session.role?.toUpperCase() === "ADMIN" ||
+      session.permissions?.includes("*") ||
+      hasPermission(session, "reports.view_all") ||
+      hasPermission(session, "visits.view_all");
+
+    if (!canViewAll) {
+      let empId = session.employeeId;
+      if (!empId) {
+        const emp = await prisma.employee.findUnique({ where: { userId: session.userId } });
+        if (emp) empId = emp.id;
+      }
+      if (!empId) {
+        return NextResponse.json(
+          { success: false, message: "Employee profile not found. Cannot export personal reports." },
+          { status: 403 }
+        );
+      }
+      whereClause.OR = [{ employeeId: empId }, { jointEmployeeId: empId }];
+    } else if (employeeId) {
+      whereClause.OR = [{ employeeId }, { jointEmployeeId: employeeId }];
+    }
     if (customerId) whereClause.customerId = customerId;
     if (companyId) whereClause.companyId = companyId;
     if (visitType) whereClause.visitType = visitType;
@@ -64,24 +90,44 @@ export async function GET(req: NextRequest) {
         employee: {
           include: { user: { select: { name: true, email: true } } },
         },
+        jointEmployee: {
+          include: { user: { select: { name: true, email: true } } },
+        },
       },
       orderBy: { visitDate: "desc" },
     });
 
-    const exportRows = visits.map((v) => ({
-      "Visit ID": v.id,
-      "Visit Date": v.visitDate.toISOString().split("T")[0],
-      "Visit Time": v.visitTime || "N/A",
-      "Customer Name": v.customer.name,
-      "Customer Company": v.customer.companyName || "N/A",
-      "Assigned Company": v.company.name,
-      "Employee": v.employee.user.name,
-      "Visit Type": v.visitType.replace("_", " "),
-      "Visit Status": v.status,
-      "Location": v.location || "N/A",
-      "Next Follow-up": v.nextFollowupDate ? v.nextFollowupDate.toISOString().split("T")[0] : "N/A",
-      "Report": v.visitReport || "N/A",
-    }));
+    const exportRows = visits.map((v) => {
+      const isJoint = Boolean(v.isJointVisit && v.jointEmployee?.user?.name);
+      const repNames = isJoint
+        ? `${v.employee.user.name}, ${v.jointEmployee?.user?.name}`
+        : v.employee.user.name;
+
+      return {
+        "Visit ID": v.id,
+        "Visit Date": v.visitDate.toISOString().split("T")[0],
+        "Visit Time": v.visitTime || "N/A",
+        "Customer Name": v.customer.name,
+        "Customer Company": v.customer.companyName || "N/A",
+        "Assigned Company": v.company.name,
+        "Visit Mode": isJoint ? "Joint Visit" : "Solo Visit",
+        "Employee": repNames,
+        "Joint Representative": isJoint ? (v.jointEmployee?.user?.name || "-") : "-",
+        "Visit Type": v.visitType.replace("_", " "),
+        "Visit Status": v.status,
+        "Location": v.location || "N/A",
+        "Next Follow-up": v.nextFollowupDate ? v.nextFollowupDate.toISOString().split("T")[0] : "N/A",
+        "Report": v.visitReport || "N/A",
+      };
+    });
+
+    await logActivity({
+      userId: session.userId,
+      action: "REPORT_EXPORTED",
+      module: "REPORTS",
+      description: `Exported ${visits.length} visit records as ${format.toUpperCase()}.`,
+      ip: req.headers.get("x-forwarded-for") || "127.0.0.1",
+    });
 
     if (format === "excel") {
       const worksheet = XLSX.utils.json_to_sheet(exportRows);

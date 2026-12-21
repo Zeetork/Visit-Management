@@ -22,4 +22,5 @@ export function errorResponse(message = "An error occurred", status = 400, error
   );
 }
 
-export const API_BASE = process.env.NEXT_PUBLIC_APP_URL || "";
+// Client API base URL - relative path ensures requests always target the current origin & port
+export const API_BASE = "";

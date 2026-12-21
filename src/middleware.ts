@@ -21,11 +21,11 @@ export async function middleware(request: NextRequest) {
 
   const token = request.cookies.get("auth_token")?.value;
 
-  let payload = null;
+  let payload: { role?: string; permissions?: string[] } | null = null;
   if (token) {
     try {
       const verified = await jwtVerify(token, JWT_SECRET);
-      payload = verified.payload as unknown as { role: string };
+      payload = verified.payload as unknown as { role?: string; permissions?: string[] };
     } catch {
       payload = null;
     }
@@ -34,11 +34,7 @@ export async function middleware(request: NextRequest) {
   // Handle Login Page access
   if (pathname === "/login") {
     if (payload) {
-      if (payload.role === "ADMIN") {
-        return NextResponse.redirect(new URL("/admin/dashboard", request.url));
-      } else {
-        return NextResponse.redirect(new URL("/employee/dashboard", request.url));
-      }
+      return NextResponse.redirect(new URL("/dashboard", request.url));
     }
     return NextResponse.next();
   }
@@ -46,11 +42,7 @@ export async function middleware(request: NextRequest) {
   // Handle Root route "/"
   if (pathname === "/") {
     if (payload) {
-      if (payload.role === "ADMIN") {
-        return NextResponse.redirect(new URL("/admin/dashboard", request.url));
-      } else {
-        return NextResponse.redirect(new URL("/employee/dashboard", request.url));
-      }
+      return NextResponse.redirect(new URL("/dashboard", request.url));
     }
     return NextResponse.redirect(new URL("/login", request.url));
   }
@@ -63,9 +55,54 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
-  // Admin routes protection
-  if (pathname.startsWith("/admin") && payload.role !== "ADMIN") {
-    return NextResponse.redirect(new URL("/employee/dashboard", request.url));
+  // Seamless redirection from legacy /admin/* and /employee/* routes to unified routes
+  if (pathname.startsWith("/admin") || pathname.startsWith("/employee")) {
+    let target = pathname
+      .replace(/^\/admin/, "")
+      .replace(/^\/employee/, "");
+
+    if (target.startsWith("/employees")) {
+      target = target.replace("/employees", "/users");
+    }
+
+    if (!target || target === "/") {
+      target = "/dashboard";
+    }
+
+    const redirectUrl = new URL(target, request.url);
+    redirectUrl.search = request.nextUrl.search;
+    return NextResponse.redirect(redirectUrl);
+  }
+
+  // Page-level RBAC route protection (blocks direct URL access)
+  if (!pathname.startsWith("/api/")) {
+    const roleUpper = (payload.role || "").toUpperCase();
+    const perms = Array.isArray(payload.permissions) ? payload.permissions : [];
+    const isAdmin = roleUpper === "ADMIN" || perms.includes("*");
+
+    if (!isAdmin) {
+      const hasAny = (required: string[]) => required.some((p) => perms.includes(p));
+
+      const routePermissions: Array<{ prefix: string; required: string[] }> = [
+        { prefix: "/users", required: ["users.manage"] },
+        { prefix: "/roles", required: ["roles.manage"] },
+        { prefix: "/email-templates", required: ["email_templates.manage"] },
+        { prefix: "/activity", required: ["activity.view"] },
+        { prefix: "/reports", required: ["reports.view", "reports.view_all", "reports.export"] },
+        { prefix: "/travel-approval", required: ["travel.view", "travel.create", "travel.approve"] },
+        { prefix: "/visits", required: ["visits.view", "visits.view_all"] },
+        { prefix: "/customers", required: ["customers.view", "customers.view_all"] },
+      ];
+
+      for (const rule of routePermissions) {
+        if (pathname === rule.prefix || pathname.startsWith(rule.prefix + "/")) {
+          if (!hasAny(rule.required)) {
+            return NextResponse.redirect(new URL("/dashboard", request.url));
+          }
+          break;
+        }
+      }
+    }
   }
 
   return NextResponse.next();

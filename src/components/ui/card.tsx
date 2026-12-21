@@ -5,7 +5,7 @@ export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElemen
   return (
     <div
       className={clsx(
-        "rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900/90 transition-all duration-200",
+        "rounded-2xl border border-slate-200/70 bg-white shadow-[0_2px_10px_rgba(0,0,0,0.02)] transition-all duration-200",
         className
       )}
       {...props}
@@ -19,13 +19,13 @@ export function CardHeader({ className, ...props }: React.HTMLAttributes<HTMLDiv
 
 export function CardTitle({ className, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
   return (
-    <h3 className={clsx("text-lg font-bold leading-none tracking-tight text-slate-900 dark:text-slate-100", className)} {...props} />
+    <h3 className={clsx("text-base sm:text-lg font-bold leading-none tracking-tight text-slate-900", className)} {...props} />
   );
 }
 
 export function CardDescription({ className, ...props }: React.HTMLAttributes<HTMLParagraphElement>) {
   return (
-    <p className={clsx("text-sm text-slate-500 dark:text-slate-400", className)} {...props} />
+    <p className={clsx("text-xs text-slate-500", className)} {...props} />
   );
 }
 

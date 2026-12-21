@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, hasPermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { successResponse, errorResponse } from "@/lib/api";
 import { logActivity } from "@/lib/logger";
@@ -11,6 +11,10 @@ export async function GET(
   try {
     const session = await getSessionUser();
     if (!session) return errorResponse("Unauthorized", 401);
+
+    if (!hasPermission(session, "visits.view") && !hasPermission(session, "visits.view_all")) {
+      return errorResponse("Forbidden: Permission to view visits required", 403);
+    }
 
     const { id } = await params;
 
@@ -28,7 +32,8 @@ export async function GET(
 
     if (!visit) return errorResponse("Visit not found", 404);
 
-    if (session.role === "EMPLOYEE" && visit.employeeId !== session.employeeId) {
+    const canViewAll = hasPermission(session, "visits.view_all");
+    if (!canViewAll && visit.employeeId !== session.employeeId) {
       return errorResponse("Forbidden: You can only view your own visits", 403);
     }
 
@@ -47,13 +52,18 @@ export async function PUT(
     const session = await getSessionUser();
     if (!session) return errorResponse("Unauthorized", 401);
 
+    if (!hasPermission(session, "visits.edit")) {
+      return errorResponse("Forbidden: Permission to edit visits required", 403);
+    }
+
     const { id } = await params;
     const body = await req.json();
 
     const visit = await prisma.visit.findUnique({ where: { id } });
     if (!visit) return errorResponse("Visit not found", 404);
 
-    if (session.role === "EMPLOYEE" && visit.employeeId !== session.employeeId) {
+    const canEditAll = hasPermission(session, "visits.view_all");
+    if (!canEditAll && visit.employeeId !== session.employeeId) {
       return errorResponse("Forbidden: You can only edit your own visits", 403);
     }
 
@@ -72,8 +82,15 @@ export async function PUT(
         visitReport: body.visitReport !== undefined ? body.visitReport : visit.visitReport,
         nextFollowupDate: body.nextFollowupDate ? new Date(body.nextFollowupDate) : body.nextFollowupDate === null ? null : visit.nextFollowupDate,
         attachment: body.attachment !== undefined ? body.attachment : visit.attachment,
+        isJointVisit: body.isJointVisit !== undefined ? Boolean(body.isJointVisit && body.jointEmployeeId) : visit.isJointVisit,
+        jointEmployeeId: body.isJointVisit === false ? null : body.jointEmployeeId !== undefined ? (body.jointEmployeeId || null) : visit.jointEmployeeId,
       },
-      include: { customer: true, contact: true, customerLocation: true },
+      include: {
+        customer: true,
+        contact: true,
+        customerLocation: true,
+        jointEmployee: { include: { user: { select: { name: true, email: true } } } },
+      },
     });
 
     await logActivity({
@@ -98,6 +115,10 @@ export async function DELETE(
     const session = await getSessionUser();
     if (!session) return errorResponse("Unauthorized", 401);
 
+    if (!hasPermission(session, "visits.delete")) {
+      return errorResponse("Forbidden: Permission to delete visits required", 403);
+    }
+
     const { id } = await params;
 
     const visit = await prisma.visit.findUnique({
@@ -107,7 +128,8 @@ export async function DELETE(
 
     if (!visit) return errorResponse("Visit not found", 404);
 
-    if (session.role === "EMPLOYEE" && visit.employeeId !== session.employeeId) {
+    const canDeleteAll = hasPermission(session, "visits.view_all");
+    if (!canDeleteAll && visit.employeeId !== session.employeeId) {
       return errorResponse("Forbidden: You can only delete your own visits", 403);
     }
 

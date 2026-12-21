@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, hasPermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { successResponse, errorResponse } from "@/lib/api";
 import { logActivity } from "@/lib/logger";
@@ -11,6 +11,10 @@ export async function GET(
   try {
     const session = await getSessionUser();
     if (!session) return errorResponse("Unauthorized", 401);
+
+    if (!hasPermission(session, "customers.view") && !hasPermission(session, "customers.view_all")) {
+      return errorResponse("Forbidden: Permission to view customers required", 403);
+    }
 
     const { id } = await params;
 
@@ -74,6 +78,10 @@ export async function PUT(
     const session = await getSessionUser();
     if (!session) return errorResponse("Unauthorized", 401);
 
+    if (!hasPermission(session, "customers.edit")) {
+      return errorResponse("Forbidden: Permission to edit customers required", 403);
+    }
+
     const { id } = await params;
     const body = await req.json();
 
@@ -111,9 +119,9 @@ export async function PUT(
     });
 
     if (body.assignments && Array.isArray(body.assignments)) {
-      if (session.role === "ADMIN") {
-        // Admin can overwrite all assignments
-        // Deactivate old assignments
+      const canManageAssignments = hasPermission(session, "customers.view_all") || hasPermission(session, "users.manage");
+      if (canManageAssignments) {
+        // Can overwrite assignments
         await prisma.customerAssignment.updateMany({
           where: { customerId: id },
           data: { status: "INACTIVE" }
@@ -149,6 +157,10 @@ export async function DELETE(
     const session = await getSessionUser();
     if (!session) return errorResponse("Unauthorized", 401);
 
+    if (!hasPermission(session, "customers.delete")) {
+      return errorResponse("Forbidden: Permission to delete customers required", 403);
+    }
+
     const { id } = await params;
 
     const customer = await prisma.customer.findUnique({
@@ -157,10 +169,6 @@ export async function DELETE(
     });
     
     if (!customer) return errorResponse("Customer not found", 404);
-
-    if (session.role === "EMPLOYEE") {
-      return errorResponse("Forbidden: Only ADMIN can delete global customers", 403);
-    }
 
     await prisma.customer.delete({ where: { id } });
 

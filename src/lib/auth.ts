@@ -2,20 +2,15 @@ import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { prisma } from "./prisma";
 import bcrypt from "bcryptjs";
+import { TokenPayload } from "./permissions";
+
+export * from "./permissions";
 
 const JWT_SECRET = new TextEncoder().encode(
   process.env.JWT_SECRET || "super-secret-jwt-key-sales-visit-management-2026"
 );
 
 const COOKIE_NAME = "auth_token";
-
-export interface TokenPayload {
-  userId: string;
-  email: string;
-  name: string;
-  role: "ADMIN" | "EMPLOYEE";
-  employeeId?: string;
-}
 
 export async function signToken(payload: TokenPayload): Promise<string> {
   return await new SignJWT({ ...payload })

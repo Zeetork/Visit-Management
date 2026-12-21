@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, hasPermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { successResponse, errorResponse } from "@/lib/api";
 
@@ -10,13 +10,16 @@ export async function GET(req: NextRequest) {
       return errorResponse("Unauthorized", 401);
     }
 
+    if (!hasPermission(session, "reports.view")) {
+      return errorResponse("Forbidden: Permission to view reports required", 403);
+    }
+
     const { searchParams } = new URL(req.url);
     const employeeId = searchParams.get("employeeId") || "";
     const customerId = searchParams.get("customerId") || searchParams.get("leadId") || "";
     const companyId = searchParams.get("companyId") || "";
     const visitType = searchParams.get("visitType") || "";
     const visitStatus = searchParams.get("visitStatus") || "";
-    // Note: We no longer have leadStatus, but if we had customer assignment status we'd check it here.
     const assignmentStatus = searchParams.get("assignmentStatus") || "";
     const dateFrom = searchParams.get("dateFrom") || "";
     const dateTo = searchParams.get("dateTo") || "";
@@ -25,7 +28,25 @@ export async function GET(req: NextRequest) {
 
     const whereClause: Record<string, unknown> = {};
 
-    if (employeeId) whereClause.employeeId = employeeId;
+    const canViewAll =
+      session.role?.toUpperCase() === "ADMIN" ||
+      session.permissions?.includes("*") ||
+      hasPermission(session, "reports.view_all") ||
+      hasPermission(session, "visits.view_all");
+
+    if (!canViewAll) {
+      let empId = session.employeeId;
+      if (!empId) {
+        const emp = await prisma.employee.findUnique({ where: { userId: session.userId } });
+        if (emp) empId = emp.id;
+      }
+      if (!empId) {
+        return errorResponse("Employee profile not found. Cannot view personal reports.", 403);
+      }
+      whereClause.OR = [{ employeeId: empId }, { jointEmployeeId: empId }];
+    } else if (employeeId) {
+      whereClause.OR = [{ employeeId }, { jointEmployeeId: employeeId }];
+    }
     if (customerId) whereClause.customerId = customerId;
     if (companyId) whereClause.companyId = companyId;
     if (visitType) whereClause.visitType = visitType;
@@ -64,12 +85,18 @@ export async function GET(req: NextRequest) {
           select: {
             name: true,
             companyName: true,
+            industry: true,
             phone: true,
             email: true,
           },
         },
         company: { select: { name: true } },
         employee: {
+          include: {
+            user: { select: { name: true, email: true } },
+          },
+        },
+        jointEmployee: {
           include: {
             user: { select: { name: true, email: true } },
           },
@@ -93,6 +120,7 @@ export async function GET(req: NextRequest) {
           cancelledVisits,
         },
         visits,
+        canViewAll,
       },
       "Reports generated successfully"
     );

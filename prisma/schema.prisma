@@ -13,11 +13,32 @@ model User {
   password      String
   phone         String?
   role          String         @default("EMPLOYEE")
+  roleId        String?
+  roleRef       Role?          @relation(fields: [roleId], references: [id])
   status        String         @default("ACTIVE")
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   employee      Employee?
   notifications Notification[]
+  createdSamples       SampleProduct[] @relation("SampleCreator")
+  approvedSamples      SampleProduct[] @relation("SampleApprover")
+  adminApprovedSamples SampleProduct[] @relation("SampleAdmin")
+  rejectedSamples      SampleProduct[] @relation("SampleRejector")
+  createdTravelRequests  TravelRequest[] @relation("TravelCreator")
+  approvedTravelRequests TravelRequest[] @relation("TravelApprover")
+  rejectedTravelRequests TravelRequest[] @relation("TravelRejector")
+  activityLogs           ActivityLog[]
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String?
+  isSystem    Boolean  @default(false)
+  permissions String[] @default([])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  users       User[]
 }
 
 model Company {
@@ -39,6 +60,8 @@ model Company {
   products       Product[]
   sales          Sale[]
   visits         Visit[]
+  sampleProducts SampleProduct[]
+  travelRequests TravelRequest[]
 }
 
 model Employee {
@@ -56,7 +79,10 @@ model Employee {
   user          User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   companies     EmployeeCompany[]
   sales         Sale[]
-  visits        Visit[]
+  visits        Visit[]              @relation("PrimaryVisitEmployee")
+  jointVisits   Visit[]              @relation("JointVisitEmployee")
+  weeklyReportJobs WeeklyReportJob[]
+  travelRequests   TravelRequest[]
 }
 
 model EmployeeCompany {
@@ -100,6 +126,7 @@ model Customer {
   locations   Location[]
   sales       Sale[]
   visits      Visit[]
+  sampleProducts SampleProduct[]
 }
 
 model Location {
@@ -179,10 +206,13 @@ model Visit {
   updatedAt        DateTime  @updatedAt
   contactId        String?
   locationId       String?
+  isJointVisit     Boolean   @default(false)
+  jointEmployeeId  String?
   company          Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
   contact          Contact?  @relation(fields: [contactId], references: [id], onDelete: Cascade)
   customer         Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  employee         Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee         Employee  @relation("PrimaryVisitEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  jointEmployee    Employee? @relation("JointVisitEmployee", fields: [jointEmployeeId], references: [id], onDelete: SetNull)
   customerLocation Location? @relation(fields: [locationId], references: [id], onDelete: Cascade)
 }
 
@@ -269,3 +299,150 @@ model Notification {
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
+
+model WeeklyReportJob {
+  id              String                    @id @default(uuid())
+  employeeId      String
+  periodStart     DateTime
+  periodEnd       DateTime
+  totalVisits     Int
+  completedVisits Int
+  pendingVisits   Int
+  cancelledVisits Int
+  pdfStorageKey   String?
+  status          String
+  attempts        Int                       @default(0)
+  maxAttempts     Int                       @default(3)
+  nextRetryAt     DateTime?
+  lastError       String?
+  metadata        String?
+  completedAt     DateTime?
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
+  employee        Employee                  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  deliveryLogs    WeeklyReportDeliveryLog[]
+}
+
+model WeeklyReportDeliveryLog {
+  id                String          @id @default(uuid())
+  jobId             String
+  employeeId        String?
+  recipientPhone    String
+  whatsappMessageId String?
+  deliveryOutcome   String
+  attemptNumber     Int
+  attemptedAt       DateTime
+  nextRetryAt       DateTime?
+  errorCategory     String?
+  errorMessage      String?
+  createdAt         DateTime        @default(now())
+  job               WeeklyReportJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+}
+
+model SampleProduct {
+  id                 String    @id @default(uuid())
+  customerId         String?
+  customerName       String
+  customerCategory   String?
+  customerPotential  String?
+  itemName           String
+  itemDescription    String?
+  itemQty            Int       @default(1)
+  productValue       Float     @default(0)
+  sampleType         String    @default("FREE_SAMPLE") // FREE_SAMPLE, RETURN_SAMPLE, INVOICE_SAMPLE
+  status             String    @default("PENDING_APPROVER") // PENDING_APPROVER, PENDING_ADMIN, APPROVED, REJECTED
+  
+  // Creator
+  createdById        String
+  createdBy          User      @relation("SampleCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  
+  // Level 1: Approver (e.g. Manager)
+  approverId         String?
+  approver           User?     @relation("SampleApprover", fields: [approverId], references: [id])
+  approvedAt         DateTime?
+
+  // Level 2: Final Approver (e.g. Admin)
+  adminId            String?
+  admin              User?     @relation("SampleAdmin", fields: [adminId], references: [id])
+  adminApprovedAt    DateTime?
+
+  // Rejection details
+  rejectedById       String?
+  rejectedBy         User?     @relation("SampleRejector", fields: [rejectedById], references: [id])
+  rejectionReason    String?
+  rejectedAt         DateTime?
+
+  companyId          String?
+  company            Company?  @relation(fields: [companyId], references: [id])
+  customer           Customer? @relation(fields: [customerId], references: [id])
+
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+}
+
+model WorkflowSetting {
+  id             String   @id @default("sample_approval")
+  creatorRoleId  String?
+  approverRoleId String?
+  adminRoleId    String?
+  updatedAt      DateTime @updatedAt
+  createdAt      DateTime @default(now())
+}
+
+model TravelRequest {
+  id              String    @id @default(uuid())
+  employeeId      String
+  createdById     String
+  companyId       String
+  fromDate        DateTime
+  toDate          DateTime
+  purpose         String
+  location        String
+  transportMode   String
+  customerName    String
+  jobRefNumber    String?
+  advanceRequired Boolean   @default(false)
+  advanceAmount   Float?    @default(0)
+  visitDetails    String?
+  status          String    @default("DRAFT") // DRAFT, PENDING_APPROVAL, APPROVED, REJECTED
+  submittedAt     DateTime?
+  approverId      String?
+  approvedAt      DateTime?
+  rejectedById    String?
+  rejectionReason String?
+  rejectedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  createdBy  User     @relation("TravelCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  approver   User?    @relation("TravelApprover", fields: [approverId], references: [id], onDelete: SetNull)
+  rejectedBy User?    @relation("TravelRejector", fields: [rejectedById], references: [id], onDelete: SetNull)
+}
+
+model SystemSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+model ActivityLog {
+  id              String   @id @default(uuid())
+  userId          String?
+  action          String
+  module          String   @default("SYSTEM")
+  description     String
+  ip              String?
+  companyId       String?
+  durationSeconds Int?     @default(0)
+  createdAt       DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([createdAt])
+  @@index([action])
+  @@index([module])
+}
+
